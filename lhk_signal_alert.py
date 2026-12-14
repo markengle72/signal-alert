@@ -410,6 +410,7 @@ def fetch_klines(symbol=SYMBOL, interval=INTERVAL, limit=PREVIEW_BARS) -> pd.Dat
         df = pd.DataFrame(data, columns=["ts", "open", "high", "low", "close",
                                          "vol", "volCcy", "volCcyQuote", "confirm"])
         df = df[df["confirm"] == "1"]
+        df = df.rename(columns={"vol": "volume"})
         df = df[["ts"] + cols].astype({c: float for c in cols})
         df.index = pd.to_datetime(df["ts"].astype("int64"), unit="ms", utc=True)
         out = _drop_unclosed(df[cols], interval)
