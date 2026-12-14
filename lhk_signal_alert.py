@@ -725,7 +725,10 @@ def main() -> int:
             state = {}
 
     prev_sent = state.get("last_bar_time")
-    log(f"最后一根已收线 K 线：{this_bar} UTC  收盘 {last_price:.2f}")
+    latest_bar = close.index[-1].strftime("%Y-%m-%d %H:%M")
+    latest_price = float(close.iloc[-1])
+    log(f"最新已收线 K 线：{latest_bar} UTC  收盘 {latest_price:.2f}")
+    log(f"最近一次翻转 K 线：{this_bar} UTC  收盘 {last_price:.2f}")
     log(f"最近一次有效翻转：{this_bar} → {'多' if last_dir > 0 else '空'}"
         f"（当前方向：{'多' if cur_dir > 0 else '空'}）")
 
