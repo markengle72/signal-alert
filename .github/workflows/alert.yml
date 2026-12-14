@@ -1,0 +1,110 @@
+name: 多空信号推送
+
+on:
+  schedule:
+    # 每 15 分钟，错开整点 1 分钟（UTC）。GitHub 定时可能有 1-10 分钟延迟，
+    # 但判定基于「已收线 K 线」，延迟只会晚推，不会推错、也不会重复推。
+    - cron: "1,16,31,46 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "只发一条测试消息，不判定信号"
+        type: boolean
+        default: false
+      dry:
+        description: "只算一遍不推送（看日志里算得对不对）"
+        type: boolean
+        default: false
+
+# 避免两次运行重叠导致重复推送
+concurrency:
+  group: signal-alert
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        run: pip install --quiet -r requirements.txt
+
+      # 关键：缓存状态文件。否则每次运行都当成「首次」，同一根 K 线会被反复推送。
+      - name: 恢复状态文件
+        uses: actions/cache@v4
+        with:
+          path: .signal_state.json
+          key: signal-state-${{ github.run_id }}
+          restore-keys: |
+            signal-state-
+
+      - name: 判定信号并推送
+        env:
+          # ===== 必填：飞书群自定义机器人 =====
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          # 只开了「自定义关键词」就不要配这个；配了反而可能报 19021
+          FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
+
+          # ===== 可选：其它通道 =====
+          SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          WECOM_WEBHOOK: ${{ secrets.WECOM_WEBHOOK }}
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+
+          # ===== 可选：标的与周期（在 Variables 里改，不写就用默认）=====
+          SYMBOL: ${{ vars.SYMBOL || 'BTCUSDT' }}
+          INTERVAL: ${{ vars.INTERVAL || '15m' }}
+
+          # ===== 可选：你自己的行情接口（GitHub 在美国，币安可能返回 451）=====
+          MARKET_API_URL: ${{ secrets.MARKET_API_URL }}
+          MARKET_API_KEY: ${{ secrets.MARKET_API_KEY }}
+          MARKET_API_KEY_HEADER: ${{ vars.MARKET_API_KEY_HEADER }}
+          MARKET_API_KEY_PREFIX: ${{ vars.MARKET_API_KEY_PREFIX }}
+          MARKET_API_INTERVAL: ${{ vars.MARKET_API_INTERVAL }}
+          MARKET_API_FORMAT: ${{ vars.MARKET_API_FORMAT }}
+          MARKET_API_NO_PARAMS: ${{ vars.MARKET_API_NO_PARAMS }}
+
+          # 币安备用镜像根地址（可选，例如自建反代）。为空时必须回落到官方域名，
+          # 否则空字符串会把域名抹掉导致请求失败，所以这里用 || 兜底。
+          BINANCE_BASE: ${{ vars.BINANCE_BASE || 'https://api.binance.com' }}
+        run: |
+          if [ "${{ inputs.test }}" = "true" ]; then
+            python lhk_signal_alert.py --test
+          elif [ "${{ inputs.dry }}" = "true" ]; then
+            python lhk_signal_alert.py --dry
+          else
+            python lhk_signal_alert.py
+          fi
+
+      # 显式保存一次，key 唯一，下次才能按 restore-keys 前缀恢复
+      - name: 保存状态文件
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .signal_state.json
+          key: signal-state-${{ github.run_id }}
+
+      - name: 运行摘要
+        if: always()
+        run: |
+          echo "### 本次结果" >> $GITHUB_STEP_SUMMARY
+          if [ -f .signal_state.json ]; then
+            echo '```json' >> $GITHUB_STEP_SUMMARY
+            cat .signal_state.json >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          else
+            echo "没有生成状态文件（可能行情取数失败，看上面日志）" >> $GITHUB_STEP_SUMMARY
+          fi
