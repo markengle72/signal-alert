@@ -1,0 +1,6 @@
+# 本地运行产生的状态与日志，不要提交
+.signal_state.json
+run.log
+__pycache__/
+*.pyc
+.env
