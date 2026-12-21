@@ -59,6 +59,9 @@ THRESH = float(os.getenv("THRESH", "0.65"))   # r2 阈值
 CONFIRM = int(os.getenv("CONFIRM", "1"))      # 翻转确认根数
 COOLDOWN = int(os.getenv("COOLDOWN", "30"))   # 两次翻转最小间隔（根）
 USE_SLOPE = os.getenv("USE_SLOPE", "0") == "1"
+# 允许「迟到补推」的最大根数。GitHub 免费定时实际间隔常被拉长到 30~70 分钟，
+# 若要求翻转 K 线必须是当时最新一根，错过就永久漏推；这里允许在其后 N 根内补推。
+MAX_LATE_BARS = int(os.getenv("MAX_LATE_BARS", "8"))
 
 # ======================= 自定义行情接口（最高优先级） =======================
 # 只要设了 MARKET_API_URL，就先走你的接口；失败才回退到币安/OKX/Bybit。
@@ -574,18 +577,20 @@ def push(title: str, body: str) -> bool:
 
 
 # ======================= 主流程 =======================
-def build_message(dir_sign: int, bar_time: str, price: float):
+def build_message(dir_sign: int, bar_time: str, price: float, late_bars: int = 0):
     direction_txt = "做多 🟢" if dir_sign > 0 else "做空 🔴"
     title = f"【{'多' if dir_sign > 0 else '空'}信号】{SYMBOL} {INTERVAL} {direction_txt}"
-    body = "\n".join([
+    lines = [
         f"标的：{SYMBOL}（{INTERVAL}）",
         f"信号：{direction_txt}",
         f"触发 K 线：{bar_time} UTC",
         f"触发价（收盘）：{price:.2f}",
         f"参数：L={LENGTH} 阈值={THRESH} 确认={CONFIRM} 冷却={COOLDOWN}",
-        "来源：自编指标「信号移动平均线」复刻计算，仅供参考，非投资建议",
-    ])
-    return title, body
+    ]
+    if late_bars > 0:
+        lines.append(f"（迟到补推：该翻转已隔 {late_bars} 根 K 线才被发现）")
+    lines.append("来源：自编指标「信号移动平均线」复刻计算，仅供参考，非投资建议")
+    return title, "\n".join(lines)
 
 
 def run_probe() -> int:
@@ -733,10 +738,20 @@ def main() -> int:
     log(f"最近一次有效翻转：{this_bar} → {'多' if last_dir > 0 else '空'}"
         f"（当前方向：{'多' if cur_dir > 0 else '空'}）")
 
-    is_new = (last_i == len(close) - 1) and (prev_sent != this_bar)
+    # 只要「最近一次有效翻转」这根 K 线还没推过，就补推。
+    # 旧逻辑要求 last_i == len(close)-1（翻转必须正好是最新一根），
+    # 但 GitHub 定时实际间隔中位数 ~42 分钟，15 分钟的窗口经常踩不中 → 永久漏推。
+    late_bars = (len(close) - 1) - last_i
+    is_new = (prev_sent != this_bar) and (late_bars <= MAX_LATE_BARS)
     if not is_new:
-        log("这根 K 线的信号已推送过，跳过（防重复）" if prev_sent == this_bar
-            else "最后一根不是新翻转，不推送")
+        if prev_sent == this_bar:
+            reason = "这根 K 线的信号已推送过，跳过（防重复）"
+        elif late_bars > MAX_LATE_BARS:
+            reason = (f"最近翻转已隔 {late_bars} 根 K 线，超过补推上限 {MAX_LATE_BARS} 根，跳过"
+                      "（多半是首次运行或状态文件丢失，避免推一条过时信号）")
+        else:
+            reason = "最后一根不是新翻转，不推送"
+        log(reason)
         state.update({"symbol": SYMBOL, "interval": INTERVAL,
                       "last_flip_bar": this_bar, "last_flip_dir": last_dir,
                       "last_check_utc": datetime.now(timezone.utc).isoformat()})
@@ -744,7 +759,10 @@ def main() -> int:
             json.dump(state, f, ensure_ascii=False, indent=2)
         return 0
 
-    title, body = build_message(last_dir, this_bar, last_price)
+    if late_bars > 0:
+        log(f"⏱ 迟到补推：该翻转已隔 {late_bars} 根 K 线（定时任务上一轮没踩中窗口）")
+
+    title, body = build_message(last_dir, this_bar, last_price, late_bars=late_bars)
     if args.dry:
         log("=== [dry] 本应推送的内容 ===")
         log(title)
