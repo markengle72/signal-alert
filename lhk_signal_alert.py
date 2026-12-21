@@ -577,6 +577,18 @@ def push(title: str, body: str) -> bool:
 
 
 # ======================= 主流程 =======================
+def fmt_price(p: float) -> str:
+    """按价格量级自适应小数位。统一 .2f 会把 0.002784 这样的币显示成 0.00。"""
+    p = float(p)
+    if p >= 1:
+        return f"{p:.2f}"
+    s = f"{p:.8f}".rstrip("0")
+    _, _, frac = s.partition(".")
+    if len(frac) < 2:          # 至少保留两位小数，避免出现 "0.5"
+        s = f"{p:.2f}"
+    return s
+
+
 def build_message(dir_sign: int, bar_time: str, price: float, late_bars: int = 0):
     direction_txt = "做多 🟢" if dir_sign > 0 else "做空 🔴"
     title = f"【{'多' if dir_sign > 0 else '空'}信号】{SYMBOL} {INTERVAL} {direction_txt}"
@@ -584,7 +596,7 @@ def build_message(dir_sign: int, bar_time: str, price: float, late_bars: int = 0
         f"标的：{SYMBOL}（{INTERVAL}）",
         f"信号：{direction_txt}",
         f"触发 K 线：{bar_time} UTC",
-        f"触发价（收盘）：{price:.2f}",
+        f"触发价（收盘）：{fmt_price(price)}",
         f"参数：L={LENGTH} 阈值={THRESH} 确认={CONFIRM} 冷却={COOLDOWN}",
     ]
     if late_bars > 0:
@@ -733,8 +745,8 @@ def main() -> int:
     prev_sent = state.get("last_bar_time")
     latest_bar = close.index[-1].strftime("%Y-%m-%d %H:%M")
     latest_price = float(close.iloc[-1])
-    log(f"最新已收线 K 线：{latest_bar} UTC  收盘 {latest_price:.2f}")
-    log(f"最近一次翻转 K 线：{this_bar} UTC  收盘 {last_price:.2f}")
+    log(f"最新已收线 K 线：{latest_bar} UTC  收盘 {fmt_price(latest_price)}")
+    log(f"最近一次翻转 K 线：{this_bar} UTC  收盘 {fmt_price(last_price)}")
     log(f"最近一次有效翻转：{this_bar} → {'多' if last_dir > 0 else '空'}"
         f"（当前方向：{'多' if cur_dir > 0 else '空'}）")
 
